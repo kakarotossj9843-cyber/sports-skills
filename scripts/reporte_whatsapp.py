@@ -109,8 +109,12 @@ def _get(url: str):
         return None
 
 
-def _ml(x) -> float:
-    x = int(str(x).replace("EVEN", "100"))
+def _ml(x) -> float | None:
+    """Moneyline americana -> probabilidad implícita. None si no es numérica (p. ej. 'OFF')."""
+    try:
+        x = int(str(x).strip().upper().replace("EVEN", "100"))
+    except (TypeError, ValueError):
+        return None
     return -x / (-x + 100) if x < 0 else 100 / (x + 100)
 
 
@@ -140,6 +144,8 @@ def soccer_espn(league: str, ymd: str):
         if not all(o.values()):
             continue
         p = [_ml(o[s]) for s in ("home", "draw", "away")]
+        if None in p:
+            continue
         s = sum(p)
         out.append(dict(t=_local(e["date"]), home=h, away=a, p=[x / s for x in p], src="ESPN"))
     return out
@@ -200,6 +206,8 @@ def us_sport(name: str, path: str, ymd: str):
         if not (o["home"] and o["away"]):
             continue
         ph, pa = _ml(o["home"]), _ml(o["away"])
+        if ph is None or pa is None:
+            continue
         ph, pa = ph / (ph + pa), pa / (ph + pa)
         fav, rival, prob, where = (h, a, ph, "vs") if ph >= pa else (a, h, pa, "en")
         if prob >= MIN_WIN_US:
