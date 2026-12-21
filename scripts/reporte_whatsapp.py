@@ -3,7 +3,7 @@
 
 Uso:  python scripts/reporte_whatsapp.py [YYYY-MM-DD]
 Fuentes: ESPN (cuotas 1X2 / moneyline, sin margen) y Polymarket (precio = probabilidad).
-Guarda el texto en reports/whatsapp/<fecha>.txt y lo imprime.
+Genera prueba.txt, basico.txt y vip.txt en reports/whatsapp/<fecha>/ y los imprime.
 """
 
 from __future__ import annotations
@@ -17,21 +17,18 @@ import urllib.request
 from pathlib import Path
 
 PERU = dt.timezone(dt.timedelta(hours=-5))
-MIN_WIN_SOCCER = 0.65  # ganar
-MIN_DC_SOCCER = 0.85  # gana o empata
-MIN_WIN_US = 0.75
-MAX_PICKS = 12
+MIN_WIN_SOCCER = 0.50  # ganar
+MIN_DC_SOCCER = 0.75  # gana o empata
+MIN_WIN_US = 0.60
 
-# --- Promoción (edita estos datos) ---
-MARCA = "Análisis Cuantitativo Deportivo"
-PRECIO_VIP = "S/25 al mes"
-PAGO = "Yape / Plin"
-CONTACTO = "999 999 999"  # tu número de WhatsApp
-BENEFICIOS_VIP = [
-    "Reporte completo diario (fútbol + NBA, NHL, NFL, NCAA)",
-    "Alertas de dinero grande (smart money)",
-    "Balance semanal transparente, con aciertos y fallos",
-]
+# --- Planes (edita estos datos) ---
+PAGO = "Yape o Plin"
+PLANES = {
+    "basico": {"nombre": "Básico", "picks": 10, "precio": "S/ 5 día · S/ 25 semana · S/ 70 mes"},
+    "vip": {"nombre": "VIP", "picks": 15, "precio": "S/ 10 día · S/ 45 semana · S/ 130 mes"},
+}
+VERDE, AMARILLO = 0.75, 0.60  # 🟢 >= 75 % · 🟡 >= 60 % · 🔴 resto
+AVISO = "🔞 _Solo +18 · Contenido informativo, ningún resultado está garantizado. Apuesta con responsabilidad._"
 
 ESPN = "https://site.api.espn.com/apis/site/v2/sports"
 SOCCER = [
@@ -210,13 +207,17 @@ def us_sport(name: str, path: str, ymd: str):
     return out
 
 
-def build(date: dt.date) -> str:
+def nivel(p: float) -> str:
+    return "🟢" if p >= VERDE else "🟡" if p >= AMARILLO else "🔴"
+
+
+def collect(date: dt.date) -> list[dict]:
+    """Lista unificada de picks ordenada por probabilidad."""
     ymd, iso = date.strftime("%Y%m%d"), date.isoformat()
     with cf.ThreadPoolExecutor(10) as ex:
         soc = [m for r in ex.map(lambda l: soccer_espn(l, ymd), SOCCER) for m in r]
         soc += [m for r in ex.map(lambda c: soccer_pm(c, iso), PM_SOCCER) for m in r]
         us = [m for r in ex.map(lambda kv: us_sport(*kv, ymd), US.items()) for m in r]
-
     seen, picks = set(), []
     for m in soc:
         key = (m["t"].strftime("%H:%M"), m["home"][:5].lower())
@@ -224,45 +225,78 @@ def build(date: dt.date) -> str:
             continue
         seen.add(key)
         ph, pd, pa = m["p"]
-        if ph >= pa:
-            fav, rival, win, dc, mk, where = m["home"], m["away"], ph, ph + pd, "1X", "vs"
-        else:
-            fav, rival, win, dc, mk, where = m["away"], m["home"], pa, pa + pd, "X2", "en"
-        if win >= MIN_WIN_SOCCER or dc >= MIN_DC_SOCCER:
-            picks.append(dict(t=m["t"], fav=fav, rival=rival, where=where, win=win, dc=dc, mk=mk))
-    picks.sort(key=lambda x: -x["dc"])
-    us.sort(key=lambda x: -x["prob"])
+        home_fav = ph >= pa
+        fav, rival = (m["home"], m["away"]) if home_fav else (m["away"], m["home"])
+        win = ph if home_fav else pa
+        dc = win + pd
+        if win < MIN_WIN_SOCCER and dc < MIN_DC_SOCCER:
+            continue
+        mk, prob = ("Gana", win) if win >= AMARILLO else (f"Gana o empata ({'1X' if home_fav else 'X2'})", dc)
+        picks.append(dict(t=m["t"], dep="⚽", fav=fav, rival=rival, where="vs" if home_fav else "en", mk=mk, prob=prob))
+    for x in us:
+        picks.append(
+            dict(
+                t=x["t"],
+                dep={"NFL": "🏈", "NHL": "🏒"}.get(x["sport"], "🏀"),
+                fav=x["fav"],
+                rival=x["rival"],
+                where=x["where"],
+                mk=f"Gana ({x['sport']})",
+                prob=x["prob"],
+            )
+        )
+    picks.sort(key=lambda x: -x["prob"])
+    return picks
 
-    L = [f"📊 *REPORTE DEPORTIVO — {date.strftime('%d/%m/%Y')}*", "_Hora de Perú · Probabilidades de mercado_", ""]
-    if picks:
-        L.append("⚽ *FÚTBOL*")
-        for i, x in enumerate(picks[:MAX_PICKS], 1):
-            L.append(f"{i}. *{x['fav']}* {x['where']} {x['rival']} — {x['t']:%H:%M}")
-            L.append(f"   Gana: {x['win']:.0%} · Gana o empata ({x['mk']}): {x['dc']:.0%}")
-        L.append("")
-    if us:
-        L.append("🏀🏈🏒 *OTROS DEPORTES*")
-        for x in us[:MAX_PICKS]:
-            L.append(f"• *{x['fav']}* {x['where']} {x['rival']} ({x['sport']}) — {x['t']:%H:%M} · {x['prob']:.0%}")
-        L.append("")
-    if not picks and not us:
-        L.append("Hoy no hay favoritos claros. Mejor no apostar. ✋")
-        L.append("")
-    top = picks[0] if picks else None
-    if top:
-        L.append(f"⭐ *Pick del día:* {top['fav']} — gana o empata ({top['dc']:.0%})")
-        L.append("")
+
+def _linea(x: dict) -> str:
+    return f"{nivel(x['prob'])} {x['dep']} *{x['fav']}* {x['where']} {x['rival']} — {x['t']:%H:%M} · {x['mk']} · {x['prob']:.0%}"
+
+
+def reporte(date: dt.date, picks: list[dict], plan: str) -> str:
+    cfg = PLANES[plan]
+    sel = sorted(picks[: cfg["picks"]], key=lambda x: x["t"])
+    L = [
+        f"📊 *PRONÓSTICOS {cfg['nombre'].upper()} — {date:%d/%m/%Y}*",
+        "_Hora de Perú · 🟢 Fuerte · 🟡 Medio · 🔴 Riesgo_",
+        "",
+    ]
+    if not sel:
+        return "\n".join(L + ["Hoy no hay favoritos claros. Mejor no apostar. ✋", "", AVISO])
+    L += [_linea(x) for x in sel] + [""]
+    if plan == "vip":
+        verdes = [x for x in picks if x["prob"] >= VERDE]
+        L.append("🎯 *COMBINADAS DEL DÍA* (más riesgo, stake menor)")
+        for n, (a, b) in enumerate(zip(verdes[0:4:2], verdes[1:4:2]), 1):
+            L.append(f"{n}. {a['fav']} + {b['fav']} → acierto estimado {a['prob'] * b['prob']:.0%}")
+        if len(verdes) < 2:
+            L.append("Hoy no hay suficientes 🟢 para combinadas.")
+        top = picks[0]
+        L += [
+            "",
+            "🧠 *ANÁLISIS*",
+            f"• Pick más sólido: *{top['fav']}* ({top['prob']:.0%}).",
+            f"• Hoy hay {len(verdes)} 🟢, {sum(AMARILLO <= x['prob'] < VERDE for x in picks)} 🟡 y "
+            f"{sum(x['prob'] < AMARILLO for x in picks)} 🔴 en el radar.",
+            "• Apuesta máx. 3% de tu bankroll por jugada; en combinadas, la mitad.",
+            "",
+        ]
+    return "\n".join(L + [AVISO])
+
+
+def prueba(date: dt.date, picks: list[dict]) -> str:
+    verdes = sorted([x for x in picks if x["prob"] >= VERDE][:3], key=lambda x: x["t"])
+    L = [f"🎁 *PRUEBA GRATIS — {date:%d/%m/%Y}*", "_Tus 3 equipos 🟢 de hoy (hora de Perú):_", ""]
+    L += [_linea(x) for x in verdes] or ["Hoy no hay 🟢 claros; mañana te envío tu prueba. ✋"]
     L += [
-        "💡 Stake máx. 3% del bankroll por jugada. Sin combinadas largas.",
         "",
-        "━━━━━━━━━━━━━━━",
-        f"🔥 *ÚNETE AL GRUPO VIP — {MARCA}*",
-        *[f"✅ {b}" for b in BENEFICIOS_VIP],
-        f"💰 *{PRECIO_VIP}* · Pago por {PAGO}",
-        f"📲 Escríbeme al *{CONTACTO}* y te agrego hoy mismo.",
-        "━━━━━━━━━━━━━━━",
+        "¿Te gustó? Elige tu plan:",
+        f"🔹 *{PLANES['basico']['nombre']}* ({PLANES['basico']['picks']} equipos): {PLANES['basico']['precio']}",
+        f"💎 *{PLANES['vip']['nombre']}* ({PLANES['vip']['picks']} equipos + 2 combinadas + análisis + soporte): "
+        f"{PLANES['vip']['precio']}",
+        f"💳 Pago por {PAGO}.",
         "",
-        "⚠️ _+18 · Contenido informativo. Ningún resultado está garantizado. Apuesta con responsabilidad._",
+        AVISO,
     ]
     return "\n".join(L)
 
@@ -273,11 +307,16 @@ def main() -> int:
     except ValueError:
         print("Error: fecha inválida, usa YYYY-MM-DD")
         return 1
-    text = build(date)
-    out = Path(__file__).resolve().parent.parent / "reports" / "whatsapp" / f"{date.isoformat()}.txt"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(text + "\n", encoding="utf-8")
-    print(text)
+    picks = collect(date)
+    out = Path(__file__).resolve().parent.parent / "reports" / "whatsapp" / date.isoformat()
+    out.mkdir(parents=True, exist_ok=True)
+    for name, text in (
+        ("prueba", prueba(date, picks)),
+        ("basico", reporte(date, picks, "basico")),
+        ("vip", reporte(date, picks, "vip")),
+    ):
+        (out / f"{name}.txt").write_text(text + "\n", encoding="utf-8")
+        print(f"===== {name.upper()} =====\n{text}\n")
     return 0
 
 
