@@ -22,6 +22,17 @@ MIN_DC_SOCCER = 0.85  # gana o empata
 MIN_WIN_US = 0.75
 MAX_PICKS = 12
 
+# --- Promoción (edita estos datos) ---
+MARCA = "Análisis Cuantitativo Deportivo"
+PRECIO_VIP = "S/25 al mes"
+PAGO = "Yape / Plin"
+CONTACTO = "999 999 999"  # tu número de WhatsApp
+BENEFICIOS_VIP = [
+    "Reporte completo diario (fútbol + NBA, NHL, NFL, NCAA)",
+    "Alertas de dinero grande (smart money)",
+    "Balance semanal transparente, con aciertos y fallos",
+]
+
 ESPN = "https://site.api.espn.com/apis/site/v2/sports"
 SOCCER = [
     "eng.1",
@@ -243,6 +254,14 @@ def build(date: dt.date) -> str:
         L.append("")
     L += [
         "💡 Stake máx. 3% del bankroll por jugada. Sin combinadas largas.",
+        "",
+        "━━━━━━━━━━━━━━━",
+        f"🔥 *ÚNETE AL GRUPO VIP — {MARCA}*",
+        *[f"✅ {b}" for b in BENEFICIOS_VIP],
+        f"💰 *{PRECIO_VIP}* · Pago por {PAGO}",
+        f"📲 Escríbeme al *{CONTACTO}* y te agrego hoy mismo.",
+        "━━━━━━━━━━━━━━━",
+        "",
         "⚠️ _+18 · Contenido informativo. Ningún resultado está garantizado. Apuesta con responsabilidad._",
     ]
     return "\n".join(L)
