@@ -261,11 +261,11 @@ def _linea(x: dict) -> str:
     return f"{nivel(x['prob'])} {x['dep']} *{x['fav']}* {x['where']} {x['rival']} — {x['t']:%H:%M} · {x['mk']} · {x['prob']:.0%}"
 
 
-def reporte(date: dt.date, picks: list[dict], plan: str) -> str:
+def reporte(date: dt.date, picks: list[dict], plan: str, titulo: str | None = None) -> str:
     cfg = PLANES[plan]
     sel = sorted(picks[: cfg["picks"]], key=lambda x: x["t"])
     L = [
-        f"📊 *PRONÓSTICOS {cfg['nombre'].upper()} — {date:%d/%m/%Y}*",
+        f"📊 *PRONÓSTICOS {titulo or cfg['nombre'].upper()} — {date:%d/%m/%Y}*",
         "_Hora de Perú · 🟢 Fuerte · 🟡 Medio · 🔴 Riesgo_",
         "",
     ]
@@ -279,6 +279,8 @@ def reporte(date: dt.date, picks: list[dict], plan: str) -> str:
             L.append(f"{n}. {a['fav']} + {b['fav']} → acierto estimado {a['prob'] * b['prob']:.0%}")
         if len(verdes) < 2:
             L.append("Hoy no hay suficientes 🟢 para combinadas.")
+        if not picks:
+            return "\n".join(L + [AVISO])
         top = picks[0]
         L += [
             "",
@@ -318,11 +320,14 @@ def main() -> int:
     picks = collect(date)
     out = Path(__file__).resolve().parent.parent / "reports" / "whatsapp" / date.isoformat()
     out.mkdir(parents=True, exist_ok=True)
-    for name, text in (
+    futbol = [x for x in picks if x["dep"] == "⚽"]
+    salidas = (
         ("prueba", prueba(date, picks)),
         ("basico", reporte(date, picks, "basico")),
         ("vip", reporte(date, picks, "vip")),
-    ):
+        ("futbol", reporte(date, futbol, "vip", titulo="FÚTBOL")),
+    )
+    for name, text in salidas:
         (out / f"{name}.txt").write_text(text + "\n", encoding="utf-8")
         print(f"===== {name.upper()} =====\n{text}\n")
     return 0
