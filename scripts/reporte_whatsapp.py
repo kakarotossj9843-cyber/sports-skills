@@ -270,7 +270,7 @@ def reporte(date: dt.date, picks: list[dict], plan: str, titulo: str | None = No
         "",
     ]
     if not sel:
-        return "\n".join(L + ["Hoy no hay favoritos claros. Mejor no apostar. ✋", "", AVISO])
+        return "\n".join(L + ["No quedan partidos con favorito claro por jugar hoy. Mejor no apostar. ✋", "", AVISO])
     L += [_linea(x) for x in sel] + [""]
     if plan == "vip":
         verdes = [x for x in picks if x["prob"] >= VERDE]
