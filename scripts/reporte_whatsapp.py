@@ -286,8 +286,8 @@ def reporte(date: dt.date, picks: list[dict], plan: str, titulo: str | None = No
             "",
             "🧠 *ANÁLISIS*",
             f"• Pick más sólido: *{top['fav']}* ({top['prob']:.0%}).",
-            f"• Hoy hay {len(verdes)} 🟢, {sum(AMARILLO <= x['prob'] < VERDE for x in picks)} 🟡 y "
-            f"{sum(x['prob'] < AMARILLO for x in picks)} 🔴 en el radar.",
+            f"• En esta lista: {sum(x['prob'] >= VERDE for x in sel)} 🟢, "
+            f"{sum(AMARILLO <= x['prob'] < VERDE for x in sel)} 🟡 y {sum(x['prob'] < AMARILLO for x in sel)} 🔴.",
             "• Apuesta máx. 3% de tu bankroll por jugada; en combinadas, la mitad.",
             "",
         ]
