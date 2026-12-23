@@ -216,6 +216,7 @@ def us_sport(name: str, path: str, ymd: str):
 
 
 def nivel(p: float) -> str:
+    p = round(p, 2)  # coherente con el % mostrado
     return "🟢" if p >= VERDE else "🟡" if p >= AMARILLO else "🔴"
 
 
@@ -286,8 +287,8 @@ def reporte(date: dt.date, picks: list[dict], plan: str, titulo: str | None = No
             "",
             "🧠 *ANÁLISIS*",
             f"• Pick más sólido: *{top['fav']}* ({top['prob']:.0%}).",
-            f"• En esta lista: {sum(x['prob'] >= VERDE for x in sel)} 🟢, "
-            f"{sum(AMARILLO <= x['prob'] < VERDE for x in sel)} 🟡 y {sum(x['prob'] < AMARILLO for x in sel)} 🔴.",
+            f"• En esta lista: {sum(nivel(x['prob']) == '🟢' for x in sel)} 🟢, "
+            f"{sum(nivel(x['prob']) == '🟡' for x in sel)} 🟡 y {sum(nivel(x['prob']) == '🔴' for x in sel)} 🔴.",
             "• Apuesta máx. 3% de tu bankroll por jugada; en combinadas, la mitad.",
             "",
         ]
