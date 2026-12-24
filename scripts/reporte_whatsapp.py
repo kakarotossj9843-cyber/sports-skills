@@ -240,7 +240,7 @@ def collect(date: dt.date) -> list[dict]:
         dc = win + pd
         if win < MIN_WIN_SOCCER and dc < MIN_DC_SOCCER:
             continue
-        mk, prob = ("Gana", win) if win >= AMARILLO else (f"Gana o empata ({'1X' if home_fav else 'X2'})", dc)
+        mk, prob = ("Gana", win) if win >= VERDE else (f"Gana o empata ({'1X' if home_fav else 'X2'})", dc)
         picks.append(dict(t=m["t"], dep="⚽", fav=fav, rival=rival, where="vs" if home_fav else "en", mk=mk, prob=prob))
     for x in us:
         picks.append(
