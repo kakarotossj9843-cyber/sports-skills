@@ -297,7 +297,11 @@ def reporte(date: dt.date, picks: list[dict], plan: str, titulo: str | None = No
 
 def prueba(date: dt.date, picks: list[dict]) -> str:
     verdes = sorted([x for x in picks if x["prob"] >= VERDE][:3], key=lambda x: x["t"])
-    L = [f"🎁 *PRUEBA GRATIS — {date:%d/%m/%Y}*", f"_Tus {len(verdes) or 3} equipos 🟢 de hoy (hora de Perú):_", ""]
+    L = [
+        f"🎁 *PRUEBA GRATIS — {date:%d/%m/%Y}*",
+        f"_Tus {len(verdes)} equipos 🟢 de hoy (hora de Perú):_" if verdes else "_Hora de Perú_",
+        "",
+    ]
     L += [_linea(x) for x in verdes] or ["Hoy no hay 🟢 claros; mañana te envío tu prueba. ✋"]
     L += [
         "",
