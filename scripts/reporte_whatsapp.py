@@ -133,21 +133,22 @@ def espn_events(path: str, ymd: str):
             t = {x["homeAway"]: x for x in c["competitors"]}
             ml = ((c.get("odds") or [{}])[0] or {}).get("moneyline") or {}
             odds = {s: ((ml.get(s) or {}).get("close") or {}).get("odds") for s in ("home", "draw", "away")}
-            yield e, t["home"]["team"]["shortDisplayName"], t["away"]["team"]["shortDisplayName"], odds
+            ids = (t["home"]["team"].get("id"), t["away"]["team"].get("id"))
+            yield e, t["home"]["team"]["shortDisplayName"], t["away"]["team"]["shortDisplayName"], odds, ids
         except (KeyError, IndexError, TypeError):
             continue
 
 
 def soccer_espn(league: str, ymd: str):
     out = []
-    for e, h, a, o in espn_events(f"soccer/{league}", ymd):
+    for e, h, a, o, ids in espn_events(f"soccer/{league}", ymd):
         if not all(o.values()):
             continue
         p = [_ml(o[s]) for s in ("home", "draw", "away")]
         if None in p:
             continue
         s = sum(p)
-        out.append(dict(t=_local(e["date"]), home=h, away=a, p=[x / s for x in p], src="ESPN"))
+        out.append(dict(t=_local(e["date"]), home=h, away=a, p=[x / s for x in p], src="ESPN", lg=league, ids=ids))
     return out
 
 
@@ -202,7 +203,7 @@ def soccer_pm(code: str, date: str):
 
 def us_sport(name: str, path: str, ymd: str):
     out = []
-    for e, h, a, o in espn_events(path, ymd):
+    for e, h, a, o, _ids in espn_events(path, ymd):
         if not (o["home"] and o["away"]):
             continue
         ph, pa = _ml(o["home"]), _ml(o["away"])
@@ -218,6 +219,68 @@ def us_sport(name: str, path: str, ymd: str):
 def nivel(p: float) -> str:
     p = round(p, 2)  # coherente con el % mostrado
     return "🟢" if p >= VERDE else "🟡" if p >= AMARILLO else "🔴"
+
+
+def tier(x: dict) -> str:
+    """Semáforo del pick: una alerta baja un nivel (🟢→🟡→🔴)."""
+    n = nivel(x["prob"])
+    if x.get("alerts"):
+        n = {"🟢": "🟡", "🟡": "🔴"}.get(n, n)
+    return n
+
+
+_CTX: dict = {}
+
+
+def team_context(league: str, team_id: str, kickoff: dt.datetime) -> dict | None:
+    """Récord de local/visita, partidos en los 7 días previos y últimos resultados (ESPN)."""
+    key = (league, team_id)
+    if key not in _CTX:
+        _CTX[key] = (_get(f"{ESPN}/soccer/{league}/teams/{team_id}/schedule") or {}).get("events", [])
+    rows = []
+    for e in _CTX[key]:
+        try:
+            c = e["competitions"][0]
+            t = _local(e["date"])
+            if t >= kickoff or c["status"]["type"]["state"] != "post":
+                continue
+            me = next(x for x in c["competitors"] if x["team"]["id"] == team_id)
+            op = next(x for x in c["competitors"] if x["team"]["id"] != team_id)
+            r = "W" if _score(me) > _score(op) else "L" if _score(me) < _score(op) else "D"
+            rows.append((t, me["homeAway"], r))
+        except (KeyError, IndexError, TypeError, ValueError, StopIteration):
+            continue
+    if not rows:
+        return None
+    rows.sort()
+    split = {ha: [r for _, h, r in rows if h == ha] for ha in ("home", "away")}
+    return dict(
+        split={ha: (v.count("W"), v.count("D"), v.count("L")) for ha, v in split.items()},
+        last7=sum(kickoff - dt.timedelta(days=7) <= t < kickoff for t, _, _ in rows),
+        form="".join(r for _, _, r in rows[-5:]),
+    )
+
+
+def _score(x: dict) -> float:
+    v = x.get("score")
+    return float((v or {}).get("value", 0)) if isinstance(v, dict) else float(v or 0)
+
+
+def alertas(m: dict, home_fav: bool) -> list[str]:
+    if "lg" not in m:
+        return []
+    fid, rid = m["ids"] if home_fav else m["ids"][::-1]
+    fav, riv = team_context(m["lg"], fid, m["t"]), team_context(m["lg"], rid, m["t"])
+    out = []
+    if fav:
+        w, d, l = fav["split"]["home" if home_fav else "away"]
+        if w + d + l >= 3 and w / (w + d + l) < 0.35:
+            out.append(f"flojo de {'local' if home_fav else 'visita'} ({w}-{d}-{l})")
+        if fav["last7"] >= 2:
+            out.append(f"{fav['last7'] + 1}º partido en 7 días")
+    if riv and riv["form"][-3:] == "WWW":
+        out.append("rival en racha")
+    return out
 
 
 def collect(date: dt.date) -> list[dict]:
@@ -241,7 +304,19 @@ def collect(date: dt.date) -> list[dict]:
         if win < MIN_WIN_SOCCER and dc < MIN_DC_SOCCER:
             continue
         mk, prob = ("Gana", win) if win >= VERDE else (f"Gana o empata ({'1X' if home_fav else 'X2'})", dc)
-        picks.append(dict(t=m["t"], dep="⚽", fav=fav, rival=rival, where="vs" if home_fav else "en", mk=mk, prob=prob))
+        picks.append(
+            dict(
+                t=m["t"],
+                dep="⚽",
+                fav=fav,
+                rival=rival,
+                where="vs" if home_fav else "en",
+                mk=mk,
+                prob=prob,
+                m=m,
+                hf=home_fav,
+            )
+        )
     for x in us:
         picks.append(
             dict(
@@ -254,12 +329,18 @@ def collect(date: dt.date) -> list[dict]:
                 prob=x["prob"],
             )
         )
-    picks.sort(key=lambda x: -x["prob"])
+    soc_picks = [x for x in picks if "m" in x]
+    with cf.ThreadPoolExecutor(10) as ex:
+        for x, a in zip(soc_picks, ex.map(lambda x: alertas(x["m"], x["hf"]), soc_picks)):
+            x["alerts"] = a
+    # las alertas restan prioridad al elegir los picks del día
+    picks.sort(key=lambda x: -(x["prob"] - 0.08 * len(x.get("alerts", []))))
     return picks
 
 
 def _linea(x: dict) -> str:
-    return f"{nivel(x['prob'])} {x['dep']} *{x['fav']}* {x['where']} {x['rival']} — {x['t']:%H:%M} · {x['mk']} · {x['prob']:.0%}"
+    al = f" ⚠️ _{', '.join(x['alerts'])}_" if x.get("alerts") else ""
+    return f"{tier(x)} {x['dep']} *{x['fav']}* {x['where']} {x['rival']} — {x['t']:%H:%M} · {x['mk']} · {x['prob']:.0%}{al}"
 
 
 def reporte(date: dt.date, picks: list[dict], plan: str, titulo: str | None = None) -> str:
@@ -274,7 +355,7 @@ def reporte(date: dt.date, picks: list[dict], plan: str, titulo: str | None = No
         return "\n".join(L + ["No quedan partidos con favorito claro por jugar hoy. Mejor no apostar. ✋", "", AVISO])
     L += [_linea(x) for x in sel] + [""]
     if plan == "vip":
-        verdes = [x for x in picks if x["prob"] >= VERDE]
+        verdes = [x for x in picks if tier(x) == "🟢"]
         L.append("🎯 *COMBINADAS DEL DÍA* (más riesgo, stake menor)")
         for n, (a, b) in enumerate(zip(verdes[0:4:2], verdes[1:4:2]), 1):
             L.append(f"{n}. {a['fav']} + {b['fav']} → acierto estimado {a['prob'] * b['prob']:.0%}")
@@ -287,8 +368,8 @@ def reporte(date: dt.date, picks: list[dict], plan: str, titulo: str | None = No
             "",
             "🧠 *ANÁLISIS*",
             f"• Pick más sólido: *{top['fav']}* ({top['prob']:.0%}).",
-            f"• En esta lista: {sum(nivel(x['prob']) == '🟢' for x in sel)} 🟢, "
-            f"{sum(nivel(x['prob']) == '🟡' for x in sel)} 🟡 y {sum(nivel(x['prob']) == '🔴' for x in sel)} 🔴.",
+            f"• En esta lista: {sum(tier(x) == '🟢' for x in sel)} 🟢, "
+            f"{sum(tier(x) == '🟡' for x in sel)} 🟡 y {sum(tier(x) == '🔴' for x in sel)} 🔴.",
             "• Apuesta máx. 3% de tu bankroll por jugada; en combinadas, la mitad.",
             "",
         ]
@@ -296,7 +377,7 @@ def reporte(date: dt.date, picks: list[dict], plan: str, titulo: str | None = No
 
 
 def prueba(date: dt.date, picks: list[dict]) -> str:
-    verdes = sorted([x for x in picks if x["prob"] >= VERDE][:3], key=lambda x: x["t"])
+    verdes = sorted([x for x in picks if tier(x) == "🟢"][:3], key=lambda x: x["t"])
     L = [
         f"🎁 *PRUEBA GRATIS — {date:%d/%m/%Y}*",
         f"_Tus {len(verdes)} equipos 🟢 de hoy (hora de Perú):_" if verdes else "_Hora de Perú_",
